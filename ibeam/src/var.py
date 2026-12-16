@@ -146,16 +146,28 @@ MAX_FAILED_AUTH = int(os.environ.get('IBEAM_MAX_FAILED_AUTH', 5))
 COUNT_TIMEOUT_AS_FAILED = to_bool(os.environ.get('IBEAM_COUNT_TIMEOUT_AS_FAILED', False))
 """Whether to count login timeouts toward the maximum number of failed authentication attempts."""
 
-AUTH_PREFLIGHT_HOSTNAME = os.environ.get('IBEAM_AUTH_PREFLIGHT_HOSTNAME', 'api.ibkr.com')
+def _auth_preflight_hostname() -> str:
+    """Hostname resolved before a login is attempted.
+
+    Explicit ``IBEAM_AUTH_PREFLIGHT_HOSTNAME`` wins (empty string disables the
+    check). When unset, the hostname is taken from the Gateway's own
+    ``proxyRemoteHost`` setting in conf.yaml; if that cannot be read the check
+    stays disabled rather than guessing ``api.ibkr.com``, so a Gateway using a
+    different upstream never has a valid login skipped.
+    """
+    env = os.environ.get('IBEAM_AUTH_PREFLIGHT_HOSTNAME')
+    if env is not None:
+        return env
+    from ibeam.src.utils.network_utils import hostname_from_gateway_config
+    return hostname_from_gateway_config(GATEWAY_DIR, INPUTS_DIR) or ''
+
+
+AUTH_PREFLIGHT_HOSTNAME = _auth_preflight_hostname()
 """Hostname resolved before a login is attempted. A hostname that does not resolve is reported as a
 network fault and the login is skipped without incrementing the failed authentication counter, so an
-unrelated DNS outage cannot spend the account's IBEAM_MAX_FAILED_AUTH budget. Set to an empty string
-to disable the check."""
-
-AUTH_PREFLIGHT_TIMEOUT = float(
-    os.environ.get('IBEAM_AUTH_PREFLIGHT_TIMEOUT', 5)
-)
-"""How many seconds to wait for the preflight hostname to resolve."""
+unrelated DNS outage cannot spend the account's IBEAM_MAX_FAILED_AUTH budget. Defaults to the
+Gateway's ``proxyRemoteHost`` hostname; set IBEAM_AUTH_PREFLIGHT_HOSTNAME to override, or to an
+empty string to disable the check."""
 
 
 MIN_PRESUBMIT_BUFFER = int(os.environ.get('IBEAM_MIN_PRESUBMIT_BUFFER', 5))

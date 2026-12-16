@@ -5,7 +5,6 @@ An unresolvable Gateway upstream hostname must be reported as a network fault an
 must not spend an entry from IBEAM_MAX_FAILED_AUTH (issue #294).
 """
 import socket
-import time
 
 from unittest import mock
 
@@ -14,7 +13,7 @@ import pytest
 from selenium.common import TimeoutException
 
 from ibeam.src.handlers.login_handler import LoginHandler
-from ibeam.src.utils.network_utils import resolve_host
+from ibeam.src.utils.network_utils import hostname_from_gateway_config, resolve_host
 
 
 def raises_name_resolution_error(*args, **kwargs):
@@ -25,7 +24,7 @@ def resolves_to_a_fake_address(*args, **kwargs):
     return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('203.0.113.7', 443))]
 
 
-def make_login_handler(preflight_hostname='api.ibkr.com', preflight_timeout=5, max_failed_auth=5):
+def make_login_handler(preflight_hostname='api.ibkr.com', max_failed_auth=5):
     return LoginHandler(
         secrets_handler=mock.Mock(),
         two_fa_handler=mock.Mock(),
@@ -43,7 +42,6 @@ def make_login_handler(preflight_hostname='api.ibkr.com', preflight_timeout=5, m
         outputs_dir='/tmp',
         count_timeout_as_failed=True,
         preflight_hostname=preflight_hostname,
-        preflight_timeout=preflight_timeout,
     )
 
 
@@ -69,16 +67,46 @@ def test_resolve_host_reports_unresolvable_host(monkeypatch):
     assert 'Temporary failure in name resolution' in fault
 
 
-def test_resolve_host_reports_a_lookup_that_does_not_finish(monkeypatch):
-    def slow_lookup(*args, **kwargs):
-        time.sleep(1)
+def test_hostname_is_read_from_gateway_conf(tmp_path):
+    gateway_root = tmp_path / 'gateway'
+    (gateway_root / 'root').mkdir(parents=True)
+    (gateway_root / 'root' / 'conf.yaml').write_text(
+        'ip2loc: "US"\nproxyRemoteSsl: true\nproxyRemoteHost: "https://api.ibkr.com"\n'
+    )
 
-    monkeypatch.setattr(socket, 'getaddrinfo', slow_lookup)
+    assert hostname_from_gateway_config(str(gateway_root), str(tmp_path / 'inputs')) == 'api.ibkr.com'
 
-    fault = resolve_host('api.ibkr.com', timeout=0.05)
 
-    assert fault is not None
-    assert 'timed out after 0.05 seconds' in fault
+def test_inputs_conf_yaml_takes_precedence(tmp_path):
+    inputs_dir = tmp_path / 'inputs'
+    inputs_dir.mkdir()
+    (inputs_dir / 'conf.yaml').write_text('proxyRemoteHost: "https://upstream.example.com:8443"\n')
+    gateway_root = tmp_path / 'gateway'
+    (gateway_root / 'root').mkdir(parents=True)
+    (gateway_root / 'root' / 'conf.yaml').write_text('proxyRemoteHost: "https://api.ibkr.com"\n')
+
+    assert hostname_from_gateway_config(str(gateway_root), str(inputs_dir)) == 'upstream.example.com'
+
+
+def test_hostname_accepts_unquoted_and_scheme_less_values(tmp_path):
+    (tmp_path / 'root').mkdir()
+    (tmp_path / 'root' / 'conf.yaml').write_text('proxyRemoteHost: api.ibkr.com\n')
+
+    assert hostname_from_gateway_config(str(tmp_path), None) == 'api.ibkr.com'
+
+
+def test_hostname_is_none_when_key_missing_or_empty(tmp_path):
+    (tmp_path / 'root').mkdir()
+    conf = tmp_path / 'root' / 'conf.yaml'
+    conf.write_text('proxyRemoteHost: ""\n')
+    assert hostname_from_gateway_config(str(tmp_path), None) is None
+
+    conf.write_text('listenPort: 5000\n')
+    assert hostname_from_gateway_config(str(tmp_path), None) is None
+
+
+def test_hostname_is_none_when_no_config_exists(tmp_path):
+    assert hostname_from_gateway_config(str(tmp_path / 'missing'), str(tmp_path / 'missing2')) is None
 
 
 def test_login_is_skipped_when_the_host_does_not_resolve(monkeypatch, browser):
@@ -116,6 +144,23 @@ def test_login_proceeds_when_the_host_resolves(monkeypatch, browser):
 
     assert handler.login() == (False, False)
     assert browser.called
+
+
+def test_login_logs_in_again_once_dns_recovers(monkeypatch, browser):
+    """The cycle after DNS comes back must attempt the login normally."""
+    handler = make_login_handler()
+    handler.failed_attempts = 2
+
+    monkeypatch.setattr(socket, 'getaddrinfo', raises_name_resolution_error)
+    assert handler.login() == (False, False)
+    assert not browser.called
+    assert handler.failed_attempts == 2
+
+    monkeypatch.setattr(socket, 'getaddrinfo', resolves_to_a_fake_address)
+    browser.side_effect = RuntimeError('stop here, the browser is not under test')
+    handler.login()
+    assert browser.called
+    assert handler.failed_attempts == 2
 
 
 def test_preflight_is_skipped_when_disabled(monkeypatch, browser):

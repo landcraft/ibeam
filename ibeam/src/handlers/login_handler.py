@@ -125,7 +125,6 @@ class LoginHandler():
                  use_paper_account: bool = False,
                  count_timeout_as_failed: bool = True,
                  preflight_hostname: Optional[str] = None,
-                 preflight_timeout: float = 5,
                  ):
 
         self.secrets_handler = secrets_handler
@@ -146,7 +145,6 @@ class LoginHandler():
         self.use_paper_account = use_paper_account
         self.count_timeout_as_failed = count_timeout_as_failed
         self.preflight_hostname = preflight_hostname
-        self.preflight_timeout = preflight_timeout
 
         self.failed_attempts = 0
         self.presubmit_buffer = self.min_presubmit_buffer
@@ -164,7 +162,7 @@ class LoginHandler():
         if not self.preflight_hostname:
             return True
 
-        fault = resolve_host(self.preflight_hostname, timeout=self.preflight_timeout)
+        fault = resolve_host(self.preflight_hostname)
         if fault is None:
             return True
 

@@ -111,7 +111,6 @@ if __name__ == '__main__':
         use_paper_account=cnf.USE_PAPER_ACCOUNT,
         count_timeout_as_failed=cnf.COUNT_TIMEOUT_AS_FAILED,
         preflight_hostname=cnf.AUTH_PREFLIGHT_HOSTNAME,
-        preflight_timeout=float(cnf.AUTH_PREFLIGHT_TIMEOUT),
     )
 
     process_handler = ProcessHandler(
